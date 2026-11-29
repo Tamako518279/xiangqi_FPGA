@@ -59,9 +59,9 @@ module uart_tx #(
 
     // TX 串行输出
     assign uart_tx =
-        (state == S_START) ? 1'b0 :
+        (state == S_START) ? 1'b0 ://起始位
         (state == S_DATA)  ? data_reg[bit_index] :
-                             1'b1;
+                             1'b1;//结束位
 
     // 主时序逻辑
     always @(posedge clk or posedge rst) begin

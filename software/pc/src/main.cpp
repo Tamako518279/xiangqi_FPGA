@@ -7,6 +7,9 @@
 #include <optional>
 #include "MoveHistoryView.h"
 
+#include "SerialPort.h"
+#include <cstdio>
+
 namespace {
 
 std::optional<xiangqi::InputAction> ToInputAction(int key) {
@@ -38,6 +41,9 @@ int main() {
         xiangqi::HandleFpgaEvent(app, event);
     }
 
+    xiangqi::SerialPort serial("COM4", 115200);  // 实际的 COM 口
+    std::uint8_t bytes[256]{};
+
     while (!WindowShouldClose()) {
         int key = GetKeyPressed();
         while (key != 0) {
@@ -48,6 +54,14 @@ int main() {
                 }
             }
             key = GetKeyPressed();
+        }
+
+        const std::size_t count = serial.Read(bytes, sizeof bytes);
+        for (std::size_t i = 0; i < count; ++i) {
+            std::printf("RX: %02X\n", static_cast<unsigned>(bytes[i]));
+            for (const auto& event : mock.ReceiveByte(bytes[i])) {
+                xiangqi::HandleFpgaEvent(app, event);
+            }
         }
 
         BeginDrawing();

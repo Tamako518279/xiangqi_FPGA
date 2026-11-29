@@ -99,7 +99,7 @@ module uart_rx #(
                                 state <= S_STOP;
                             end else begin
                                 bit_index <= bit_index + 1;
-                            end
+                            end//和tx中的结构逻辑完全一致
                         end else begin
                             baud_cnt <= baud_cnt + 1;
                         end

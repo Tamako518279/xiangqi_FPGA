@@ -32,6 +32,81 @@ std::vector<FpgaEvent> MockFpga::Press(InputAction action) {
     return {};
 }
 
+std::vector<FpgaEvent> MockFpga::ReceiveByte(std::uint8_t byte) {
+    frame_[frameSize_] = byte;
+    ++frameSize_;
+if (frameSize_ < sizeof frame_) {
+    return {};
+}
+
+auto result = ParseFrame();
+if (result.has_value()) {
+    frameSize_ = 0;
+    return *result;
+}
+
+    // 当前 8 个字节无效，保留后 7 个，从下一个位置继续找帧头。
+    for (std::size_t i = 1; i < sizeof frame_; ++i) {
+        frame_[i - 1] = frame_[i];
+    }
+    --frameSize_;
+    return {};
+}
+
+std::optional<std::vector<FpgaEvent>> MockFpga::ParseFrame() {//使用的所有变量都是类的私有变量，所以无需传入参数
+    // 下标 0、1 是帧头，2是TYPE，4是LEN。
+    if (frame_[0] != 0xAA || frame_[1] != 0x55 ||frame_[4] != 0x02) {
+        return {};
+    }
+
+    // 对 TYPE、SEQ、LEN、ROW、COL 做异或。
+    std::uint8_t checksum = 0;
+    for (std::size_t i = 2; i < 7; ++i) {
+        checksum += frame_[i];
+    }
+
+    if (checksum != frame_[7] ||
+        frame_[5] >= BOARD_ROWS || frame_[6] >= BOARD_COLS) {
+        return {};
+        }
+
+    if(frame_[2] == 0x01)
+    {
+    
+    cursor_ = {frame_[5], frame_[6]};
+    std::vector<FpgaEvent> events = {{FpgaEventType::CursorChanged, cursor_}};
+    return events;
+    }
+
+    else if (frame_[2] == 0x02) {
+        const Position position{frame_[5], frame_[6]};
+        const bool cursorChanged =
+        cursor_.row != position.row || cursor_.col != position.col;
+        cursor_ = position;
+
+        auto events = Confirm();
+        if (cursorChanged) {
+            events.insert(events.begin(), FpgaEvent{FpgaEventType::CursorChanged, cursor_});
+        }
+        return events;
+    }
+
+    else if(frame_[2] == 0x03)
+   {
+      board_.Reset();
+      cursor_ = {BOARD_ROWS - 1, 0};
+      selectedPosition_ = {};
+
+      auto events = InitialEvents();  // 开局棋盘、光标位置、未选中
+      events.push_back({FpgaEventType::GameReset});
+      return events;
+    }
+      else
+    {
+        return std::nullopt;
+    }
+}
+
 std::vector<FpgaEvent> MockFpga::MoveCursor(int rowChange, int colChange) {
     Position next{
         std::clamp(cursor_.row + rowChange, 0, BOARD_ROWS - 1),//clamp的作用是当值超出边界时，返回最近的边界值
@@ -85,5 +160,6 @@ std::vector<FpgaEvent> MockFpga::Confirm() {
         {FpgaEventType::BoardState, {}, false, board_},//更新棋盘状态
         {FpgaEventType::SelectionChanged}//更新为未选中状态
     };
+    
 }
 }

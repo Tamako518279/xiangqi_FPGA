@@ -32,6 +32,7 @@ add_executable(xiangqi_pc
     src/EventHandler.cpp
     src/MoveHistory.cpp
     src/MoveHistoryView.cpp
+    src/SerialPort.cpp
 )
 target_include_directories(xiangqi_pc PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
