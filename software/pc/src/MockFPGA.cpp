@@ -59,16 +59,16 @@ std::optional<std::vector<FpgaEvent>> MockFpga::ParseFrame() {//使用的所有�
         return {};
     }
 
-    // 对 TYPE、SEQ、LEN、ROW、COL 做异或。
+    // 累加 TYPE、SEQ、LEN 和两个载荷字节。
     std::uint8_t checksum = 0;
     for (std::size_t i = 2; i < 7; ++i) {
         checksum += frame_[i];
     }
 
-    if (checksum != frame_[7] ||
-        frame_[5] >= BOARD_ROWS || frame_[6] >= BOARD_COLS) {
+    if (checksum != frame_[7]) 
+    {
         return {};
-        }
+    }
 
     if(frame_[2] == 0x01)
     {
@@ -79,18 +79,94 @@ std::optional<std::vector<FpgaEvent>> MockFpga::ParseFrame() {//使用的所有�
     }
 
     else if (frame_[2] == 0x02) {
-        const Position position{frame_[5], frame_[6]};
-        const bool cursorChanged =
-        cursor_.row != position.row || cursor_.col != position.col;
-        cursor_ = position;
-
-        auto events = Confirm();
-        if (cursorChanged) {
-            events.insert(events.begin(), FpgaEvent{FpgaEventType::CursorChanged, cursor_});
+        int result_code_0 = frame_[5] / 128;
+        int result_code_1 = frame_[6] / 128;
+        int result_code = result_code_0 * 2 + result_code_1;
+        int result_addr0 = frame_[5] % 128;
+        int result_addr1 = frame_[6] % 128;
+        if(result_code == 0 || result_addr0 >= 90 || result_addr1 >= 90)
+        {
+            return {};
         }
-        return events;
-    }
+        switch (result_code) {
+            case 1: //选中或改选
+            {
+                int cursor_row = result_addr0 / 9;
+                int cursor_col = result_addr0 % 9;
+                selectedPosition_ = {cursor_row, cursor_col};
+                return std::vector<FpgaEvent> {{FpgaEventType::SelectionChanged, selectedPosition_, true}};
+            
+            }
+            case 2://取消选中
+            {
+                selectedPosition_ = {};
+                return std::vector<FpgaEvent> {{FpgaEventType::SelectionChanged}};
+            }
+            case 3://成功落子
+            {
+                int from_row = result_addr0 / 9;
+                int from_col = result_addr0 % 9;
+                int to_row = result_addr1 / 9;
+                int to_col = result_addr1 % 9;
+                const Position from{from_row, from_col};
+                const Position to{to_row, to_col};
+                const auto& source = board_.GetPiece(from.row, from.col);
+                const auto& target = board_.GetPiece(to.row, to.col);
+        
+                if (!source) {
+                    return std::vector<FpgaEvent>{};
+                }
+                const MoveRecord record{from, to, *source, target};
+                if (!board_.MovePieces(from.row, from.col, to.row, to.col)) {
+                    return std::vector<FpgaEvent>{};
+                }
+                move = record;
+                FpgaEvent moveEvent{FpgaEventType::MoveResult};
+                moveEvent.moveRecord = record;
+                selectedPosition_ = {};
+                return std::vector<FpgaEvent> {
+                    moveEvent,
+                    {FpgaEventType::BoardState, {}, false, board_},
+                    {FpgaEventType::SelectionChanged}
+                };
+            }
+            default:
+                return {};
+        }
+            
+        }
+    
 
+    else if (frame_[2] == 0x04) {
+        // 第一个字节的最高位是行棋方，第二个字节的最高位保留为 0。
+        if (frame_[6] & 0x80) {
+            return std::nullopt;
+        }
+        FpgaEvent event{FpgaEventType::ClockUpdated};
+        event.clock = ClockSnapshot{
+            static_cast<std::uint8_t>(frame_[5] & 0x7F),
+            frame_[6],
+            (frame_[5] & 0x80) ? Side::Black : Side::Red
+        };
+        return std::vector<FpgaEvent>{event};
+    }
+    else if (frame_[2] == 0x05) {
+        const auto winner = frame_[5];
+        const auto reason = frame_[6];
+        if (winner > 1 ||
+            reason < static_cast<std::uint8_t>(GameEndReason::Timeout) ||
+            reason > static_cast<std::uint8_t>(GameEndReason::Capture)) {
+            return std::nullopt;
+        }
+
+        selectedPosition_ = {};
+        FpgaEvent event{FpgaEventType::GameEnded};
+        event.gameResult = GameResult{
+            winner == 0 ? Side::Red : Side::Black,
+            static_cast<GameEndReason>(reason)
+        };
+        return std::vector<FpgaEvent>{event};
+    }
     else if(frame_[2] == 0x03)
    {
       board_.Reset();

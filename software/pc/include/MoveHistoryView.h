@@ -1,13 +1,14 @@
 #pragma once
 
-#include "Movehistory.h"
 #include "raylib.h"
 
 namespace xiangqi {
 
+struct AppState;
+
 Font LoadMoveHistoryFont();
 
-void DrawMoveHistoryPanel(const MoveHistory& history, bool boardSynchronized,
+void DrawMoveHistoryPanel(const AppState& app, bool serialMode,
                           Font font, float& rowsFromBottom);
 
 }

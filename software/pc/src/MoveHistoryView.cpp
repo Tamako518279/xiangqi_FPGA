@@ -1,5 +1,7 @@
 #include "MoveHistoryView.h"
 
+#include "Appstate.h"
+
 #include <algorithm>
 #include <vector>
 
@@ -51,8 +53,21 @@ const char* PieceName(const Piece& piece) {
         case PieceType::Soldier:  return red ? u8"\u5175" : u8"\u5352";
     }
     return "?";
-
+ 
 }
+const char* ClockLabel(const char* label, int seconds) {
+    return TextFormat("%s  %02d:%02d", label, seconds / 60, seconds % 60);
+}
+
+const char* OutcomeReason(GameEndReason reason) {
+    switch (reason) {
+        case GameEndReason::Timeout: return u8"对手超时";
+        case GameEndReason::Facing: return u8"将帅照面";
+        case GameEndReason::Capture: return u8"吃将帅";
+    }
+    return "";
+}
+
 void DrawMove(Font font, const MoveRecord* move, int x, int y, Color color) 
 {
     if (!move) {
@@ -77,7 +92,8 @@ Font LoadMoveHistoryFont() {
     const char* characters =
         u8" 0123456789(),-:/→?对局信息行棋方红黑钟记录合回暂无"
         u8"将士象马车炮卒吃键盘模拟已同步等待串口未接入"
-        u8"楚河汉界帅仕相兵";
+        u8"楚河汉界帅仕相兵"
+        u8"胜对手超时照面按S开新控制";
     int count = 0;
     int* codepoints = LoadCodepoints(characters, &count);
     std::sort(codepoints, codepoints + count);
@@ -94,7 +110,7 @@ Font LoadMoveHistoryFont() {
     return font;
 }
 
-void DrawMoveHistoryPanel(const MoveHistory& history, bool boardSynchronized,
+void DrawMoveHistoryPanel(const AppState& app, bool serialMode,
                           Font font, float& rowsFromBottom) 
 {
     DrawRectangle(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, PAPER);
@@ -108,9 +124,22 @@ void DrawMoveHistoryPanel(const MoveHistory& history, bool boardSynchronized,
     }
 
     Label(font, u8"对局信息", LEFT, 83, 27.0f, INK);
-    Label(font, u8"行棋方  --", LEFT, 119, 19.0f, DIM);
-    Label(font, u8"红方棋钟  --:--", LEFT, 158, 20.0f, RED_INK);
-    Label(font, u8"黑方棋钟  --:--", BLACK_X, 158, 20.0f, INK);
+    if (app.gameResult) {
+        const bool redWon = app.gameResult->winner == Side::Red;
+        const char* winner = redWon ? u8"红方胜" : u8"黑方胜";
+        Label(font, TextFormat("%s  %s", winner, OutcomeReason(app.gameResult->reason)),
+              LEFT, 119, 23.0f, redWon ? RED_INK : INK);
+    } else if (app.clock) {
+        const bool redToMove = app.clock->sideToMove == Side::Red;
+        Label(font, redToMove ? u8"行棋方  红方" : u8"行棋方  黑方",
+              LEFT, 119, 19.0f, redToMove ? RED_INK : INK);
+    } else {
+        Label(font, u8"行棋方  --", LEFT, 119, 19.0f, DIM);
+    }
+    Label(font, app.clock ? ClockLabel(u8"红方棋钟", app.clock->redSeconds) : u8"红方棋钟  --:--",
+          LEFT, 158, 20.0f, RED_INK);
+    Label(font, app.clock ? ClockLabel(u8"黑方棋钟", app.clock->blackSeconds) : u8"黑方棋钟  --:--",
+          BLACK_X, 158, 20.0f, INK);
     DrawLine(LEFT, 202, LEFT + TABLE_W, 202, LINE);
 
     Label(font, u8"行棋记录", LEFT, 220, 25.0f, INK);
@@ -121,7 +150,7 @@ void DrawMoveHistoryPanel(const MoveHistory& history, bool boardSynchronized,
 
     // 按走子顺序组装表格行，每条记录按实际阵营入列。
     std::vector<HistoryRow> rows;
-    for (const auto& move : history.GetMoves()) {
+    for (const auto& move : app.moveHistory.GetMoves()) {
         if (move.movedPiece.side == Side::Red) {
             rows.push_back({&move, nullptr});
         } else {
@@ -162,9 +191,13 @@ void DrawMoveHistoryPanel(const MoveHistory& history, bool boardSynchronized,
     }
 
     DrawLine(LEFT, 764, LEFT + TABLE_W, 764, LINE);
-    Label(font, boardSynchronized ? u8"棋盘已同步" : u8"等待棋盘同步",
+    Label(font, app.boardSynchronized ? u8"棋盘已同步" : u8"等待棋盘同步",
           LEFT, 779, 18.0f, INK);
-    Label(font, u8"键盘模拟  /  串口未接入", LEFT, 805, 17.0f, DIM);
+    const char* inputStatus = u8"键盘模拟";
+    if (serialMode) {
+        inputStatus = app.gameResult ? u8"按 S6 开新局" : u8"串口控制";
+    }
+    Label(font, inputStatus, LEFT, 805, 17.0f, DIM);
 }
 
 }

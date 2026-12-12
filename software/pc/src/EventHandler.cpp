@@ -43,8 +43,24 @@ void HandleFpgaEvent(AppState& app, const FpgaEvent& event) {
             break;
 
         case FpgaEventType::GameReset:
-             app.moveHistory.Clear();
-             break;
+            app.moveHistory.Clear();
+            app.gameResult.reset();
+            app.clock.reset();
+            break;
+
+        case FpgaEventType::ClockUpdated:
+            if (event.clock && !app.gameResult) {
+                app.clock = event.clock;
+            }
+            break;
+
+        case FpgaEventType::GameEnded:
+            if (event.gameResult) {
+                app.gameResult = event.gameResult;
+                app.hasSelection = false;
+                app.selectedPosition = {};
+            }
+            break;
              
              
     }

@@ -4,11 +4,16 @@
 #include "EventHandler.h"
 #include "MockFPGA.h"
 
-#include <optional>
 #include "MoveHistoryView.h"
-
 #include "SerialPort.h"
+
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <exception>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace {
 
@@ -28,8 +33,27 @@ std::optional<xiangqi::InputAction> ToInputAction(int key) {
 
 }
 
-int main() {
-    InitWindow(1400, 900, "Xiangqi - Keyboard");
+int main(int argc, char** argv) {
+    const bool keyboardMode = argc == 2 && std::string_view(argv[1]) == "--keyboard";
+    std::string portName = "COM4";
+    if (argc == 3 && std::string_view(argv[1]) == "--serial") {
+        portName = argv[2];
+    } else if (argc != 1 && !keyboardMode) {
+        std::fprintf(stderr, "Usage: xiangqi_pc [--serial COMn | --keyboard]\n");
+        return 1;
+    }
+
+    std::optional<xiangqi::SerialPort> serial;
+    try {
+        if (!keyboardMode) {
+            serial.emplace(portName, 115200);
+        }
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s: %s\n", portName.c_str(), error.what());
+        return 1;
+    }
+
+    InitWindow(1400, 900, keyboardMode ? "Xiangqi - Keyboard" : "Xiangqi - FPGA");
     SetTargetFPS(60);
 
     const Font historyFont = xiangqi::LoadMoveHistoryFont();
@@ -37,30 +61,37 @@ int main() {
 
     xiangqi::AppState app;
     xiangqi::MockFpga mock;
-    for (const auto& event : mock.InitialEvents()) {
-        xiangqi::HandleFpgaEvent(app, event);
+    if (keyboardMode) {
+        for (const auto& event : mock.InitialEvents()) {
+            xiangqi::HandleFpgaEvent(app, event);
+        }
     }
 
-    xiangqi::SerialPort serial("COM4", 115200);  // 实际的 COM 口
     std::uint8_t bytes[256]{};
-
     while (!WindowShouldClose()) {
-        int key = GetKeyPressed();
-        while (key != 0) {
-            auto action = ToInputAction(key);
-            if (action) {
-                for (const auto& event : mock.Press(*action)) {
+        if (serial) {
+            const std::size_t count = serial->Read(bytes, sizeof bytes);
+            for (std::size_t i = 0; i < count; ++i) {
+                std::printf("RX: %02X\n", static_cast<unsigned>(bytes[i]));
+                const auto events = mock.ReceiveByte(bytes[i]);
+                if (!app.boardSynchronized &&
+                    std::none_of(events.begin(), events.end(), [](const xiangqi::FpgaEvent& event) {
+                        return event.type == xiangqi::FpgaEventType::GameReset;
+                    })) {
+                    continue;
+                }
+                for (const auto& event : events) {
                     xiangqi::HandleFpgaEvent(app, event);
                 }
             }
-            key = GetKeyPressed();
-        }
-
-        const std::size_t count = serial.Read(bytes, sizeof bytes);
-        for (std::size_t i = 0; i < count; ++i) {
-            std::printf("RX: %02X\n", static_cast<unsigned>(bytes[i]));
-            for (const auto& event : mock.ReceiveByte(bytes[i])) {
-                xiangqi::HandleFpgaEvent(app, event);
+        } else {
+            while (const int key = GetKeyPressed()) {
+                const auto action = ToInputAction(key);
+                if (action) {
+                    for (const auto& event : mock.Press(*action)) {
+                        xiangqi::HandleFpgaEvent(app, event);
+                    }
+                }
             }
         }
 
@@ -69,42 +100,30 @@ int main() {
 
         xiangqi::DrawXiangqiBoard(historyFont);
         if (app.boardSynchronized) {
-            xiangqi::DrawPieces(app.board,historyFont);
+            xiangqi::DrawPieces(app.board, historyFont);
+            xiangqi::DrawCursor(app.cursor);
+            if (app.hasSelection) {
+                const auto& selected = app.selectedPosition;
+                const Vector2 center = xiangqi::BoardToScreen(selected.row, selected.col);
+                DrawCircleLinesV(center, 35.0f, RED);
+                DrawText(TextFormat("Selected: (%d, %d)", selected.row, selected.col),
+                         20, 45, 20, RED);
+            }
+            DrawText(TextFormat("Pieces: %d", app.board.CountPieces()), 20, 75, 20, DARKGRAY);
         }
-        xiangqi::DrawCursor(app.cursor);//注意虽然是app.cursor，但是这里实际上是该函数的位置坐标参数
 
-        if (app.hasSelection) {
-            const auto& selected = app.selectedPosition;
-            const Vector2 center = xiangqi::BoardToScreen(selected.row, selected.col);
-            DrawCircleLinesV(center, 35.0f, RED);
-            DrawText(TextFormat("Selected: (%d, %d)", selected.row, selected.col),
-                     20, 45, 20, RED);
-        }
-
-        DrawText("Arrows: move cursor / Enter: confirm / R: reset",
-                 20, 15, 20, DARKGRAY);
-        DrawText(TextFormat("Pieces: %d", app.board.CountPieces()), 20, 75, 20, DARKGRAY);
-
-        xiangqi::DrawMoveHistoryPanel(
-            app.moveHistory, 
-            app.boardSynchronized, 
-            historyFont, 
-            historyRowsFromBottom
-        );
+        const char* instructions = serial ? "FPGA keys / S6: reset and sync"
+                                          : "Arrows: move cursor / Enter: confirm / R: reset";
+        DrawText(instructions, 20, 15, 20, DARKGRAY);
+        xiangqi::DrawMoveHistoryPanel(app, serial.has_value(), historyFont, historyRowsFromBottom);
 
         EndDrawing();
     }
 
-    if (historyFont.texture.id != 0 && 
-        historyFont.texture.id != GetFontDefault().texture.id) 
-        { 
-            UnloadFont(historyFont); 
-        }
+    if (historyFont.texture.id != 0 && historyFont.texture.id != GetFontDefault().texture.id) {
+        UnloadFont(historyFont);
+    }
 
     CloseWindow();
     return 0;
 }
-
-
-
-    

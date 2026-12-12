@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Board.h"
+#include "ClockSnapshot.h"
+#include "GameResult.h"
 #include "Position.h"
 
 #include <optional>
@@ -13,7 +15,9 @@ enum class FpgaEventType {
     SelectionChanged,
     BoardState,
     MoveResult,
-    GameReset
+    GameReset,
+    GameEnded,
+    ClockUpdated
 };
 
 struct FpgaEvent {
@@ -22,6 +26,8 @@ struct FpgaEvent {
     bool selected = false;
     std::optional<Board> snapshot{};
     std::optional<MoveRecord> moveRecord{};
+    std::optional<GameResult> gameResult{};
+    std::optional<ClockSnapshot> clock{};
 };
 
 }
